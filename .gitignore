@@ -1,0 +1,22 @@
+# Dependencies & build output
+node_modules/
+dist/
+.vite/
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# Packaged release outputs
+release-artifacts/
+
+# Runtime app data & logs
+layers-data/
+*.log
+
+# OS / editor metadata
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
