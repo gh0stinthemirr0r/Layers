@@ -87,7 +87,7 @@ pub fn build_csv(run: &DiagnosticRun) -> Result<Vec<u8>, String> {
 
 pub fn build_markdown(run: &DiagnosticRun) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "# LAYERS v2 — OSI Diagnostic Report");
+    let _ = writeln!(out, "# Layers diagnostic report");
     let _ = writeln!(out);
     let _ = writeln!(out, "- **Run ID:** `{}`", run.id);
     let _ = writeln!(out, "- **Timestamp:** {}", run.started_at.to_rfc3339());
@@ -145,71 +145,114 @@ pub fn build_markdown(run: &DiagnosticRun) -> String {
     out
 }
 
+/// Status wording shared with the app, where "Mixed" reads as "Partly failed".
+fn status_label(status: &TestStatus) -> &'static str {
+    match status {
+        TestStatus::Mixed => "Partly failed",
+        other => other.as_str(),
+    }
+}
+
 pub fn build_html(run: &DiagnosticRun) -> String {
-    let mut rows = String::new();
+    let mut body = String::new();
     for res in &run.results {
-        let color = match res.status {
-            TestStatus::Passed => "#34d399",
-            TestStatus::Warning => "#fbbf24",
-            TestStatus::Failed => "#fb7185",
-            TestStatus::Mixed => "#f97316",
-            TestStatus::Skipped => "#94a3b8",
+        let class = match res.status {
+            TestStatus::Passed => "ok",
+            TestStatus::Warning => "warn",
+            TestStatus::Failed | TestStatus::Mixed => "bad",
+            TestStatus::Skipped => "idle",
         };
         let mut subs = String::new();
         for sub in &res.sub_results {
+            let latency = if sub.metrics.latency_ms > 0.0 {
+                format!("{:.1} ms", sub.metrics.latency_ms)
+            } else {
+                "–".to_string()
+            };
             let _ = write!(
                 subs,
-                "<tr><td>{}</td><td>{}</td><td class='num'>{:.1} ms</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td class='num'>{}</td><td>{}</td></tr>",
                 esc(&sub.name),
-                sub.status.as_str(),
-                sub.metrics.latency_ms,
+                status_label(&sub.status),
+                latency,
                 esc(&sub.message)
             );
         }
+        let table = if subs.is_empty() {
+            String::new()
+        } else {
+            format!("<table><thead><tr><th>Check</th><th>Status</th><th class='num'>Latency</th><th>Detail</th></tr></thead><tbody>{subs}</tbody></table>")
+        };
         let _ = write!(
-            rows,
-            r#"<section class="card"><header><h2>L{} · {}</h2><span class="badge" style="color:{};border-color:{}">{}</span></header><p>{}</p>{}</section>"#,
+            body,
+            r#"<section class="{class}"><header><h2><span>{}</span> {}</h2><strong>{}</strong></header><p>{}</p>{table}</section>"#,
             res.layer,
             esc(&res.name),
-            color,
-            color,
-            res.status.as_str(),
+            status_label(&res.status),
             esc(&res.message),
-            if subs.is_empty() {
-                String::new()
-            } else {
-                format!("<table><thead><tr><th>Probe</th><th>Status</th><th>Latency</th><th>Detail</th></tr></thead><tbody>{}</tbody></table>", subs)
-            }
+        );
+    }
+
+    if let Some(ref sec) = run.security {
+        let mut rows = String::new();
+        for v in &sec.vulnerabilities {
+            let _ = write!(
+                rows,
+                "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
+                esc(&v.severity),
+                esc(&v.title),
+                esc(&v.recommendation)
+            );
+        }
+        let table = if rows.is_empty() {
+            String::new()
+        } else {
+            format!("<table><thead><tr><th>Severity</th><th>Finding</th><th>What to do</th></tr></thead><tbody>{rows}</tbody></table>")
+        };
+        let _ = write!(
+            body,
+            r#"<section class="idle"><header><h2>Security</h2><strong>Grade {}</strong></header><p>Risk score {} out of 100, where lower is better. {} listening ports found.</p>{table}</section>"#,
+            esc(&sec.grade),
+            sec.risk_score,
+            sec.open_ports.len()
         );
     }
 
     format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>LAYERS Report {}</title>
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Layers diagnostic report, {date}</title>
 <style>
-body{{margin:0;padding:32px;background:#060911;color:#e2e8f0;font-family:Inter,system-ui,sans-serif}}
-.wrap{{max-width:1040px;margin:0 auto}}
-.hero{{display:flex;justify-content:space-between;align-items:center;padding:24px 28px;border-radius:16px;background:rgba(15,23,42,.8);border:1px solid rgba(56,189,248,.22);margin-bottom:24px}}
-h1{{margin:0;font-size:28px;letter-spacing:.08em;color:#e0f2fe}}
-.meta{{color:#94a3b8;font-size:13px;margin-top:6px}}
-.score{{font-size:40px;font-weight:700;color:#38bdf8}}
-.card{{background:rgba(15,23,42,.65);border:1px solid rgba(148,163,184,.16);border-radius:14px;padding:18px 22px;margin-bottom:16px}}
-.card header{{display:flex;justify-content:space-between;align-items:center}}
-.card h2{{margin:0;font-size:16px;color:#f1f5f9}}
-.badge{{font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;border:1px solid;text-transform:uppercase;letter-spacing:.06em}}
+:root{{--ink:#1c2325;--ink-2:#48545a;--ink-3:#5c686c;--line:#d6dcd8;--ok:#1b7447;--warn:#8a5200;--bad:#b3261e;--idle:#5c686c}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:#e6eae7;color:var(--ink);font:14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}}
+main{{max-width:960px;margin:32px auto;padding:36px 40px;background:#fbfcfb;border:1px solid var(--line);border-radius:6px}}
+h1,h2,dd{{font-family:Bahnschrift,"DIN Alternate","Segoe UI",sans-serif;font-weight:600}}
+h1{{margin:0;font-size:26px}}
+p{{margin:6px 0 0;color:var(--ink-2)}}
+dl{{display:flex;flex-wrap:wrap;gap:12px 40px;margin:20px 0 28px}}
+dt{{color:var(--ink-3);font-size:12px}}
+dd{{margin:0;font-size:18px}}
+section{{padding:20px 0 20px 16px;border-top:1px solid var(--line);box-shadow:inset 4px 0 0 var(--tone)}}
+section.ok{{--tone:var(--ok)}}section.warn{{--tone:var(--warn)}}section.bad{{--tone:var(--bad)}}section.idle{{--tone:var(--idle)}}
+section header{{display:flex;justify-content:space-between;align-items:baseline;gap:16px}}
+section header strong{{color:var(--tone);white-space:nowrap}}
+h2{{margin:0;font-size:17px}}
+h2 span{{color:var(--ink-3)}}
 table{{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}}
-th,td{{text-align:left;padding:8px 10px;border-bottom:1px solid rgba(148,163,184,.1)}}
-th{{color:#94a3b8;font-weight:600}}
-.num{{text-align:right;font-variant-numeric:tabular-nums}}
-</style></head><body><div class="wrap">
-<div class="hero"><div><h1>LAYERS v2</h1><div class="meta">Run {} · {} · {:.1} ms</div></div><div class="score">{}/100</div></div>
-{}
-</div></body></html>"#,
-        esc(&run.id),
-        esc(&run.id),
-        run.started_at.format("%Y-%m-%d %H:%M:%S UTC"),
-        run.duration_ms,
-        run.health_score,
-        rows
+th,td{{padding:7px 12px 7px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}}
+th{{color:var(--ink-3);font-size:12px;font-weight:600}}
+.num{{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}}
+@media print{{body{{background:none}}main{{margin:0;padding:0;border:0;max-width:none}}section{{print-color-adjust:exact;-webkit-print-color-adjust:exact}}tr{{break-inside:avoid}}}}
+</style></head><body><main>
+<h1>Layers diagnostic report</h1>
+<dl><div><dt>Started</dt><dd>{date}</dd></div><div><dt>Took</dt><dd>{took:.1} s</dd></div><div><dt>Result</dt><dd>{overall}</dd></div><div><dt>Health</dt><dd>{health}/100</dd></div></dl>
+{body}
+<p>Run ID: {id}</p>
+</main></body></html>"#,
+        date = run.started_at.format("%Y-%m-%d %H:%M:%S UTC"),
+        took = run.duration_ms / 1000.0,
+        overall = status_label(&run.overall_status),
+        health = run.health_score,
+        id = esc(&run.id),
     )
 }
 
@@ -220,40 +263,96 @@ fn esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Escapes text for a PDF string in WinAnsiEncoding, the encoding the fonts below declare.
 fn pdf_esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
-        let safe = if ch.is_ascii() && (ch as u8) >= 32 {
-            ch
-        } else {
-            '?'
-        };
-        match safe {
-            '(' => out.push_str("\\("),
-            ')' => out.push_str("\\)"),
-            '\\' => out.push_str("\\\\"),
-            c => out.push(c),
+        match ch {
+            '(' | ')' | '\\' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            ' '..='~' => out.push(ch),
+            '–' => out.push_str("\\226"),
+            '—' => out.push_str("\\227"),
+            '‘' => out.push_str("\\221"),
+            '’' => out.push_str("\\222"),
+            '“' => out.push_str("\\223"),
+            '”' => out.push_str("\\224"),
+            '•' => out.push_str("\\225"),
+            '…' => out.push_str("\\205"),
+            '€' => out.push_str("\\200"),
+            '→' => out.push_str("->"),
+            // Latin-1 letters and signs share their code with WinAnsiEncoding.
+            '\u{a0}'..='\u{ff}' => {
+                let _ = write!(out, "\\{:03o}", ch as u32);
+            }
+            _ => out.push('?'),
         }
     }
     out
 }
 
-/// Pure-Rust multi-page PDF 1.4 generator with Helvetica typography and colored status indicators.
+/// Breaks text into lines that fit `width` points in Helvetica at `size` points.
+/// Widths are rounded up per kind of character, so a line never runs off the page.
+fn pdf_wrap(s: &str, size: f32, width: f32) -> Vec<String> {
+    let char_width = |c: char| {
+        size * match c {
+            ' ' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' | 'i' | 'j' | 'l' => 0.28,
+            '(' | ')' | '[' | ']' | '-' | '/' | 'f' | 't' | 'r' | 'I' => 0.34,
+            'm' | 'w' | 'M' | 'W' | '%' | '@' | '—' | '→' | '…' => 1.02,
+            'A'..='Z' | '&' => 0.78,
+            _ => 0.6,
+        }
+    };
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0.0_f32;
+    for word in s.split_whitespace() {
+        let word_width: f32 = word.chars().map(char_width).sum();
+        if !line.is_empty() {
+            if used + char_width(' ') + word_width <= width {
+                line.push(' ');
+                used += char_width(' ');
+            } else {
+                lines.push(std::mem::take(&mut line));
+                used = 0.0;
+            }
+        }
+        // A word longer than the line, such as a long URL, is split where it reaches the edge.
+        for ch in word.chars() {
+            if used + char_width(ch) > width {
+                lines.push(std::mem::take(&mut line));
+                used = 0.0;
+            }
+            line.push(ch);
+            used += char_width(ch);
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Pure-Rust multi-page PDF 1.4 generator with Helvetica type and a status bar per layer.
 pub fn build_pdf(run: &DiagnosticRun) -> Vec<u8> {
     let mut pages_content: Vec<String> = Vec::new();
     let mut cur = String::new();
     let flush_header = |buf: &mut String, page_num: usize| {
-        // Dark obsidian top banner
-        let _ = writeln!(buf, "0.04 0.06 0.12 rg 36 742 540 62 re f");
-        let _ = writeln!(buf, "0.22 0.74 0.97 RG 1.2 w 36 742 m 576 742 l S");
-        let _ = writeln!(buf, "BT /F2 18 Tf 0.88 0.95 1 rg 52 778 Td (LAYERS v2 — OSI DIAGNOSTIC REPORT) Tj ET");
+        let _ = writeln!(buf, "0.11 0.14 0.15 RG 1 w 40 746 m 572 746 l S");
+        let _ = writeln!(buf, "BT /F2 18 Tf 0.11 0.14 0.15 rg 40 776 Td (Layers diagnostic report) Tj ET");
         let _ = writeln!(
             buf,
-            "BT /F1 9 Tf 0.58 0.68 0.82 rg 52 758 Td (Run {}  |  {}  |  Health {}/100  |  Page {}) Tj ET",
-            pdf_esc(&run.id),
-            pdf_esc(&run.started_at.format("%Y-%m-%d %H:%M:%S UTC").to_string()),
-            run.health_score,
-            page_num
+            "BT /F1 9 Tf 0.28 0.33 0.35 rg 40 757 Td ({}) Tj ET",
+            pdf_esc(&format!(
+                "{}  |  {}  |  Health {}/100  |  {}  |  Page {}",
+                run.started_at.format("%Y-%m-%d %H:%M:%S UTC"),
+                status_label(&run.overall_status),
+                run.health_score,
+                run.id,
+                page_num
+            ))
         );
     };
 
@@ -273,83 +372,96 @@ pub fn build_pdf(run: &DiagnosticRun) -> Vec<u8> {
     for res in &run.results {
         ensure_space(46.0, &mut y, &mut cur, &mut pages_content, &mut page_num);
         let (cr, cg, cb) = match res.status {
-            TestStatus::Passed => (0.10, 0.72, 0.50),
-            TestStatus::Warning => (0.90, 0.62, 0.10),
-            TestStatus::Failed => (0.88, 0.25, 0.36),
-            TestStatus::Mixed => (0.92, 0.45, 0.12),
-            TestStatus::Skipped => (0.48, 0.54, 0.64),
+            TestStatus::Passed => (0.11, 0.45, 0.28),
+            TestStatus::Warning => (0.54, 0.32, 0.00),
+            TestStatus::Failed | TestStatus::Mixed => (0.70, 0.15, 0.12),
+            TestStatus::Skipped => (0.36, 0.41, 0.42),
         };
-        let _ = writeln!(cur, "0.95 0.97 0.99 rg 40 {:.1} 532 22 re f", y - 6.0);
-        let _ = writeln!(cur, "{:.2} {:.2} {:.2} rg 40 {:.1} 5 22 re f", cr, cg, cb, y - 6.0);
+        let _ = writeln!(cur, "0.945 0.957 0.949 rg 40 {:.1} 532 22 re f", y - 6.0);
+        let _ = writeln!(cur, "{:.2} {:.2} {:.2} rg 40 {:.1} 4 22 re f", cr, cg, cb, y - 6.0);
         let _ = writeln!(
             cur,
-            "BT /F2 11 Tf 0.08 0.12 0.18 rg 54 {:.1} Td (Layer {}: {}) Tj ET",
+            "BT /F2 11 Tf 0.11 0.14 0.15 rg 52 {:.1} Td (Layer {}: {}) Tj ET",
             y,
             res.layer,
             pdf_esc(&res.name)
         );
         let _ = writeln!(
             cur,
-            "BT /F2 9 Tf {:.2} {:.2} {:.2} rg 512 {:.1} Td ({}) Tj ET",
+            "BT /F2 9 Tf {:.2} {:.2} {:.2} rg 505 {:.1} Td ({}) Tj ET",
             cr,
             cg,
             cb,
             y,
-            pdf_esc(res.status.as_str())
+            pdf_esc(status_label(&res.status))
         );
         y -= 20.0;
 
-        let msg_trunc: String = res.message.chars().take(102).collect();
-        let _ = writeln!(
-            cur,
-            "BT /F1 9 Tf 0.25 0.30 0.38 rg 52 {:.1} Td ({}) Tj ET",
-            y,
-            pdf_esc(&msg_trunc)
-        );
-        y -= 15.0;
-
-        for sub in res.sub_results.iter().take(12) {
+        for line in pdf_wrap(&res.message, 9.0, 512.0) {
             ensure_space(16.0, &mut y, &mut cur, &mut pages_content, &mut page_num);
-            let sub_line = format!(
-                "- [{}] {} ({:.1}ms): {}",
-                sub.status.as_str(),
-                sub.name,
-                sub.metrics.latency_ms,
-                sub.message.chars().take(68).collect::<String>()
-            );
             let _ = writeln!(
                 cur,
-                "BT /F1 8 Tf 0.32 0.38 0.46 rg 62 {:.1} Td ({}) Tj ET",
+                "BT /F1 9 Tf 0.28 0.33 0.35 rg 52 {:.1} Td ({}) Tj ET",
                 y,
-                pdf_esc(&sub_line)
+                pdf_esc(&line)
             );
-            y -= 12.5;
+            y -= 12.0;
         }
-        y -= 10.0;
+        y -= 3.0;
+
+        for sub in &res.sub_results {
+            let sub_line = format!(
+                "{}  {}{}: {}",
+                status_label(&sub.status),
+                sub.name,
+                if sub.metrics.latency_ms > 0.0 {
+                    format!(" ({:.1} ms)", sub.metrics.latency_ms)
+                } else {
+                    String::new()
+                },
+                sub.message
+            );
+            for (i, line) in pdf_wrap(&sub_line, 8.0, 490.0).iter().enumerate() {
+                ensure_space(16.0, &mut y, &mut cur, &mut pages_content, &mut page_num);
+                let _ = writeln!(
+                    cur,
+                    "BT /F1 8 Tf 0.36 0.41 0.42 rg {} {:.1} Td ({}) Tj ET",
+                    if i == 0 { 62 } else { 74 },
+                    y,
+                    pdf_esc(line)
+                );
+                y -= 11.0;
+            }
+            y -= 1.5;
+        }
+        y -= 13.0;
     }
 
     if let Some(ref sec) = run.security {
         ensure_space(60.0, &mut y, &mut cur, &mut pages_content, &mut page_num);
-        let _ = writeln!(cur, "0.94 0.95 0.98 rg 40 {:.1} 532 22 re f", y - 6.0);
+        let _ = writeln!(cur, "0.945 0.957 0.949 rg 40 {:.1} 532 22 re f", y - 6.0);
         let _ = writeln!(
             cur,
-            "BT /F2 11 Tf 0.08 0.12 0.18 rg 52 {:.1} Td (Security Assessment — Risk {}/100  Grade {}) Tj ET",
+            "BT /F2 11 Tf 0.11 0.14 0.15 rg 52 {:.1} Td (Security: grade {}, risk score {}/100) Tj ET",
             y,
-            sec.risk_score,
-            pdf_esc(&sec.grade)
+            pdf_esc(&sec.grade),
+            sec.risk_score
         );
         y -= 22.0;
-        for v in sec.vulnerabilities.iter().take(10) {
-            ensure_space(18.0, &mut y, &mut cur, &mut pages_content, &mut page_num);
-            let line = format!("[{}] {} — {}", v.severity, v.title, v.recommendation);
-            let trunc: String = line.chars().take(104).collect();
-            let _ = writeln!(
-                cur,
-                "BT /F1 8.2 Tf 0.32 0.25 0.28 rg 52 {:.1} Td ({}) Tj ET",
-                y,
-                pdf_esc(&trunc)
-            );
-            y -= 13.0;
+        for v in &sec.vulnerabilities {
+            let line = format!("{}: {}. {}", v.severity, v.title, v.recommendation);
+            for (i, line) in pdf_wrap(&line, 8.5, 500.0).iter().enumerate() {
+                ensure_space(18.0, &mut y, &mut cur, &mut pages_content, &mut page_num);
+                let _ = writeln!(
+                    cur,
+                    "BT /F1 8.5 Tf 0.28 0.33 0.35 rg {} {:.1} Td ({}) Tj ET",
+                    if i == 0 { 52 } else { 64 },
+                    y,
+                    pdf_esc(line)
+                );
+                y -= 11.5;
+            }
+            y -= 2.5;
         }
     }
 
@@ -388,13 +500,13 @@ pub fn build_pdf(run: &DiagnosticRun) -> Vec<u8> {
         &mut pdf,
         &mut offsets,
         font_regular_id,
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     );
     push_obj(
         &mut pdf,
         &mut offsets,
         font_bold_id,
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
     );
 
     for (i, stream) in pages_content.iter().enumerate() {
@@ -472,7 +584,31 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF-1.4"));
         assert!(pdf.ends_with(b"%%EOF\n"));
         assert!(build_csv(&run).unwrap().len() > 20);
-        assert!(build_html(&run).contains("LAYERS v2"));
+        assert!(build_html(&run).contains("Layers diagnostic report"));
         assert!(build_markdown(&run).contains("94/100"));
+    }
+
+    #[test]
+    fn pdf_text_is_ascii_and_keeps_punctuation() {
+        assert_eq!(pdf_esc("healthy — avg (5) \\ é"), "healthy \\227 avg \\(5\\) \\\\ \\351");
+        let mut run = sample_run();
+        run.results[0].message = "3/3 healthy — avg 12ms · “ok” 日本".into();
+        assert!(build_pdf(&run).is_ascii());
+        assert_eq!(pdf_esc("25ms → 1.1.1.1"), "25ms -> 1.1.1.1");
+    }
+
+    #[test]
+    fn long_pdf_text_wraps_without_losing_any() {
+        let text = format!("Wireless link UP (1.2 Gbps) | RX 38.15 GB {} end", "x".repeat(300));
+        let lines = pdf_wrap(&text, 8.0, 490.0);
+        assert!(lines.len() > 2);
+        assert_eq!(lines.concat().replace(' ', ""), text.replace(' ', ""));
+        // Every check is printed, on as many pages as it takes.
+        let mut run = sample_run();
+        let check = run.results[0].clone();
+        run.results[0].sub_results = vec![check; 80];
+        let pdf = String::from_utf8(build_pdf(&run)).unwrap();
+        assert_eq!(pdf.matches("ICMP avg 12.3ms, loss 0%").count(), 81);
+        assert!(pdf.contains("/Count 2"));
     }
 }

@@ -1,132 +1,306 @@
+/*
+ * Layers design tokens.
+ *
+ * Neutrals are taken from the two standard rack-enclosure finishes, RAL 7035
+ * light grey and RAL 9005 black. Green, amber and red are only ever used for
+ * check status. Blue is only ever used for selection, focus and measured data.
+ */
 :root {
-  --bg-obsidian: #060911;
-  --glass-bg: rgba(9, 14, 26, 0.72);
-  --glass-bg-elevated: rgba(13, 20, 36, 0.86);
-  --glass-border: rgba(148, 163, 184, 0.14);
-  --glass-border-strong: rgba(56, 189, 248, 0.34);
-  --glass-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  color-scheme: light;
 
-  --text-primary: #eef6ff;
-  --text-secondary: #9fb0c9;
-  --text-muted: #64748b;
+  --bg: #e6eae7;
+  --surface: #fbfcfb;
+  --surface-2: #f1f4f2;
+  --hover: #e9eeeb;
+  --line: #d6dcd8;
+  --line-strong: #aab3ae;
 
-  --accent-cyan: #22d3ee;
-  --accent-violet: #a78bfa;
-  --accent-emerald: #34d399;
-  --accent-amber: #fbbf24;
-  --accent-rose: #fb7185;
+  --ink: #1c2325;
+  --ink-2: #48545a;
+  --ink-3: #5c686c;
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-pill: 999px;
+  --accent: #0f5dae;
+  --accent-wash: #e2ecf7;
+  --data: #1f6fc4;
 
-  --font-sans: 'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, monospace;
+  --ok: #1b7447;
+  --warn: #8a5200;
+  --bad: #b3261e;
+  --bad-wash: #fbe9e7;
+
+  --action: #1c2325;
+  --action-hover: #364246;
+  --on-action: #fbfcfb;
+
+  --shadow-pop: 0 1px 2px rgb(28 35 37 / 0.12), 0 8px 24px rgb(28 35 37 / 0.16);
+
+  /* Read by the 3D scenes */
+  --plate: #eef1ef;
+  --plate-line: #98a39d;
+  --plate-ink: #3a464a;
+  --plate-module: #ffffff;
+  --post: #9ca7a2;
+  --zone: #eff2f0;
+  --seam-ok: #2b9a61;
+  --seam-warn: #d98a12;
+  --seam-bad: #d23b31;
+  --seam-idle: #aab3ae;
+
+  --font-display: 'Bahnschrift', 'DIN Alternate', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, ui-monospace, monospace;
+
+  --r-control: 4px;
+  --r-panel: 6px;
 }
 
-*, *::before, *::after {
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #121617;
+  --surface: #1a1f21;
+  --surface-2: #22292b;
+  --hover: #262e30;
+  --line: #2f383b;
+  --line-strong: #59666a;
+
+  --ink: #e7ebe9;
+  --ink-2: #b0baba;
+  --ink-3: #8c9899;
+
+  --accent: #84b9f2;
+  --accent-wash: #1d2f41;
+  --data: #4a93de;
+
+  --ok: #66c090;
+  --warn: #e2ab55;
+  --bad: #f28b82;
+  --bad-wash: #3a2321;
+
+  --action: #e7ebe9;
+  --action-hover: #ffffff;
+  --on-action: #1a1f21;
+
+  --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 28px rgb(0 0 0 / 0.5);
+
+  --plate: #414c50;
+  --plate-line: #75838a;
+  --plate-ink: #dfe5e2;
+  --plate-module: #67757a;
+  --post: #5c696d;
+  --zone: #20272a;
+  --seam-ok: #4db583;
+  --seam-warn: #e6a23c;
+  --seam-bad: #ee6a5f;
+  --seam-idle: #6d7a7e;
+}
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-html, body, #app {
+html,
+body,
+#app {
   margin: 0;
-  padding: 0;
-  width: 100%;
   height: 100%;
-  overflow: hidden;
-  background: var(--bg-obsidian);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  user-select: none;
 }
 
-button, input, select, textarea {
-  font-family: inherit;
+body {
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 13px/1.45 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
   color: inherit;
 }
 
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent-wash);
+  color: var(--ink);
+}
+
+/* Shared pieces ------------------------------------------------------------ */
+
 .mono {
   font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.num {
   font-variant-numeric: tabular-nums;
 }
 
-.glass-panel {
-  background: var(--glass-bg);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+.muted {
+  color: var(--ink-3);
 }
 
-.status-pill {
+.btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  border: 1px solid transparent;
-  font-family: var(--font-mono);
+  justify-content: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.status-pill.passed {
-  color: #6ee7b7;
-  background: rgba(52, 211, 153, 0.14);
-  border-color: rgba(52, 211, 153, 0.36);
-}
-.status-pill.warning {
-  color: #fde68a;
-  background: rgba(251, 191, 36, 0.14);
-  border-color: rgba(251, 191, 36, 0.38);
-}
-.status-pill.failed {
-  color: #fda4af;
-  background: rgba(251, 113, 133, 0.16);
-  border-color: rgba(251, 113, 133, 0.44);
-}
-.status-pill.mixed {
-  color: #fdba74;
-  background: rgba(251, 146, 60, 0.16);
-  border-color: rgba(251, 146, 60, 0.42);
-}
-.status-pill.skipped {
-  color: #cbd5e1;
-  background: rgba(100, 116, 139, 0.18);
-  border-color: rgba(148, 163, 184, 0.25);
+.btn:hover:not(:disabled) {
+  background: var(--hover);
 }
 
-/* Custom ultra-thin scrollbars */
-.scroll-area {
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+.btn:disabled {
+  color: var(--ink-3);
+  border-color: var(--line);
 }
-.scroll-area::-webkit-scrollbar {
-  width: 5px;
+
+.btn.primary {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
 }
-.scroll-area::-webkit-scrollbar-track {
+
+.btn.primary:hover:not(:disabled) {
+  border-color: var(--action-hover);
+  background: var(--action-hover);
+}
+
+.btn.primary:disabled {
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--ink-3);
+}
+
+.btn.quiet {
+  padding: 0 8px;
+  border-color: transparent;
   background: transparent;
 }
-.scroll-area::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
-  border-radius: 99px;
-}
-.scroll-area::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.45);
+
+.btn.quiet:hover:not(:disabled) {
+  background: var(--hover);
 }
 
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.8); }
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
-@keyframes spin-slow {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+/* Data tables used on the Network, Security and History pages */
+.data {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.data th {
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.data td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.data th:first-child,
+.data td:first-child {
+  padding-left: 0;
+}
+
+.data th:last-child,
+.data td:last-child {
+  padding-right: 0;
+}
+
+.data .r {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.scroll {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

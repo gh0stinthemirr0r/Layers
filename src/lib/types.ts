@@ -217,17 +217,14 @@ export interface LogEntry {
   timestamp: string;
 }
 
-export type ViewMode = 'stack' | 'exploded' | 'topology';
-export type DrawerTab = 'detail' | 'security' | 'history' | 'config' | 'export';
+export type Page = 'diagnostics' | 'network' | 'security' | 'history' | 'settings';
+export type ThemeChoice = 'system' | 'light' | 'dark';
+export type ReportFormat = 'pdf' | 'html' | 'json' | 'csv' | 'md';
 
-export interface HoveredEntity {
-  kind: 'layer' | 'satellite' | 'interface' | 'port' | 'endpoint';
+export interface Notice {
+  tone: 'info' | 'error';
   title: string;
-  subtitle: string;
-  status?: string;
-  color: string;
-  metric?: string;
-  layerId?: number;
-  screenX: number;
-  screenY: number;
+  detail?: string;
+  /** Path of a saved file the notice can reveal in the file manager. */
+  path?: string;
 }

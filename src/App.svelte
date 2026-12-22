@@ -1,106 +1,74 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { LayersScene } from './lib/three/LayersScene';
+  import ActivityBar from './lib/components/ActivityBar.svelte';
+  import Header from './lib/components/Header.svelte';
+  import NoticeBar from './lib/components/NoticeBar.svelte';
+  import Sidebar from './lib/components/Sidebar.svelte';
+  import DiagnosticsPage from './lib/pages/DiagnosticsPage.svelte';
+  import HistoryPage from './lib/pages/HistoryPage.svelte';
+  import NetworkPage from './lib/pages/NetworkPage.svelte';
+  import SecurityPage from './lib/pages/SecurityPage.svelte';
+  import SettingsPage from './lib/pages/SettingsPage.svelte';
   import { telemetry } from './lib/stores/telemetry.svelte';
-  import TopBar from './lib/components/TopBar.svelte';
-  import LayerRail from './lib/components/LayerRail.svelte';
-  import InspectorDrawer from './lib/components/InspectorDrawer.svelte';
-  import TelemetryTicker from './lib/components/TelemetryTicker.svelte';
-  import HoverCallout from './lib/components/HoverCallout.svelte';
-
-  let canvasHost: HTMLDivElement | null = null;
-  let sceneCtrl: LayersScene | null = null;
+  import { theme } from './lib/stores/theme.svelte';
 
   onMount(() => {
-    let unlisten: (() => void) | null = null;
-
-    if (canvasHost) {
-      sceneCtrl = new LayersScene(canvasHost, {
-        onHover: (entity) => {
-          telemetry.hoveredEntity = entity;
-        },
-        onSelectLayer: (layerId) => {
-          telemetry.focusLayer(telemetry.focusedLayerId === layerId ? null : layerId);
-        },
-      });
-      telemetry.setSceneHooks(
-        (layer, ok) => sceneCtrl?.triggerProbePulse(layer, ok),
-        () => sceneCtrl?.triggerSonar()
-      );
-    }
-
-    telemetry.init().then((fn) => {
-      unlisten = fn;
-    });
-
-    return () => {
-      unlisten?.();
-      sceneCtrl?.dispose();
-      sceneCtrl = null;
-    };
+    let unlisten: (() => void) | undefined;
+    void telemetry.init().then((stop) => (unlisten = stop));
+    return () => unlisten?.();
   });
 
-  // Reactive sync between Svelte 5 runes store and imperative Three.js controller
-  $effect(() => {
-    sceneCtrl?.setViewMode(telemetry.viewMode);
-  });
-  $effect(() => {
-    sceneCtrl?.setSelection(telemetry.selectedLayerIds);
-  });
-  $effect(() => {
-    sceneCtrl?.setFocusedLayer(telemetry.focusedLayerId);
-  });
-  $effect(() => {
-    sceneCtrl?.setHoveredLayerFromUI(telemetry.hoveredLayerFromUI);
-  });
-  $effect(() => {
-    sceneCtrl?.setRunningLayers(new Set(telemetry.runningLayerIds));
-  });
-  $effect(() => {
-    sceneCtrl?.applyResults(telemetry.allResultsList);
-  });
-  $effect(() => {
-    sceneCtrl?.updateTopology(telemetry.activeSecurity, telemetry.currentRun);
-  });
-  $effect(() => {
-    sceneCtrl?.setBloomEnabled(telemetry.bloomEnabled);
-  });
-  $effect(() => {
-    sceneCtrl?.setAutoOrbit(telemetry.autoOrbit);
+  $effect.pre(() => {
+    document.documentElement.dataset.theme = theme.resolved;
   });
 </script>
 
-<div class="viewport">
-  <div class="canvas-stage" bind:this={canvasHost}></div>
-  <div class="vignette" aria-hidden="true"></div>
-
-  <TopBar onResetCamera={() => sceneCtrl?.resetCamera()} />
-  <LayerRail />
-  <InspectorDrawer />
-  <TelemetryTicker />
-  <HoverCallout />
+<div class="app">
+  <Sidebar />
+  <div class="main">
+    <Header />
+    <NoticeBar />
+    <main>
+      {#if telemetry.page === 'diagnostics'}
+        <DiagnosticsPage />
+      {:else if telemetry.page === 'network'}
+        <NetworkPage />
+      {:else if telemetry.page === 'security'}
+        <SecurityPage />
+      {:else if telemetry.page === 'history'}
+        <HistoryPage />
+      {:else}
+        <SettingsPage />
+      {/if}
+    </main>
+    <ActivityBar />
+  </div>
 </div>
 
 <style>
-  .viewport {
-    position: relative;
-    width: 100vw;
-    height: 100vh;
-    overflow: hidden;
-    background: #060911;
+  .app {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    height: 100%;
   }
 
-  .canvas-stage {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
+  .main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-left: 1px solid var(--line);
+    background: var(--surface);
   }
 
-  .vignette {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 2;
-    background: radial-gradient(circle at 50% 48%, transparent 50%, rgba(2, 4, 10, 0.72) 100%);
+  main {
+    flex: 1;
+    min-height: 0;
+  }
+
+  @media (max-width: 860px) {
+    .app {
+      grid-template-columns: 52px minmax(0, 1fr);
+    }
   }
 </style>

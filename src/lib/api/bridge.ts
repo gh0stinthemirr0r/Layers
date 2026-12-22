@@ -10,6 +10,7 @@ import type {
   SecurityFindings,
   TelemetryEvent,
   TestResult,
+  TestStatus,
 } from '../types';
 
 export function isTauriEnv(): boolean {
@@ -356,51 +357,128 @@ export async function resetConfig(): Promise<AppConfig> {
   return invoke<AppConfig>('reset_config');
 }
 
-export async function startDiagnosticRun(selectedLayers: number[]): Promise<DiagnosticRun> {
-  if (!isTauriEnv()) {
-    previewCancelRequested = false;
-    const layers = [...selectedLayers].sort((a, b) => a - b);
-    const runId = 'demo_preview';
-    const startedAt = new Date().toISOString();
-    const results = buildDemoResults(layers);
-    emitPreview({ event: 'RunStarted', data: { run_id: runId, layers, total_layers: results.length } });
+/** Same weighting as compute_health_score in the Rust engine. */
+function demoHealthScore(results: TestResult[], security: SecurityFindings): number {
+  const points = { Passed: 100, Warning: 78, Mixed: 55, Skipped: 80, Failed: 15 };
+  const layerAverage = results.reduce((sum, r) => sum + points[r.status], 0) / Math.max(1, results.length);
+  return Math.round(layerAverage * 0.8 + (100 - security.risk_score) * 0.2);
+}
 
-    for (let i = 0; i < results.length; i++) {
-      if (previewCancelRequested) {
-        emitPreview({ event: 'RunCancelled', data: { run_id: runId } });
-        throw new Error('Diagnostic run cancelled');
+function demoOverallStatus(results: TestResult[]): TestStatus {
+  if (results.some((r) => r.status === 'Failed')) return results.every((r) => r.status === 'Failed') ? 'Failed' : 'Mixed';
+  return results.some((r) => r.status === 'Warning') ? 'Warning' : 'Passed';
+}
+
+function demoRunId(startedAt: Date): string {
+  const digits = startedAt.toISOString().replace(/\D/g, '');
+  return `run_${digits.slice(0, 8)}_${digits.slice(8, 14)}`;
+}
+
+/** Sample runs so History and Compare can be used in the browser preview. */
+function buildDemoHistory(): DiagnosticRun[] {
+  const hoursAgo = [3, 21, 27, 46, 70, 75, 94, 118, 143, 166, 190, 214];
+  return hoursAgo.map((hours, i) => {
+    const startedAt = new Date(Date.now() - hours * 3_600_000);
+    const drift = 1 + Math.sin(i * 1.7) * 0.22 + (i === 4 ? 0.9 : 0);
+    const results = buildDemoResults(i === 5 ? [3, 4, 7] : [1, 2, 3, 4, 5, 6, 7]);
+    for (const layer of results) {
+      for (const r of [layer, ...layer.sub_results]) {
+        r.metrics.latency_ms = Math.round(r.metrics.latency_ms * drift * 10) / 10;
       }
-      const res = results[i];
-      emitPreview({ event: 'LayerStarted', data: { run_id: runId, layer: res.layer, name: res.name, attempt: 1 } });
-      await new Promise((r) => setTimeout(r, 120));
-      for (const sub of res.sub_results) {
-        emitPreview({
-          event: 'ProbePulse',
-          data: { run_id: runId, layer: res.layer, target: sub.name, latency_ms: sub.metrics.latency_ms, ok: sub.status !== 'Failed' },
-        });
+      if (layer.layer === 5 && (i === 4 || i === 8)) {
+        layer.status = 'Failed';
+        layer.message = '1/2 session target(s) reachable, github.com:443 timed out';
+        layer.metrics.reliability_pct = 50;
+        const check = layer.sub_results[1];
+        check.status = 'Failed';
+        check.message = 'Session timed out after 3000ms';
+        check.metrics.latency_ms = 0;
+        check.metrics.reliability_pct = 0;
+        check.diagnostics = { target: 'github.com:443', connection_state: 'timeout', error: 'Connection timed out' };
       }
-      emitPreview({
-        event: 'LayerCompleted',
-        data: { run_id: runId, layer: res.layer, completed_count: i + 1, total_layers: results.length, result: res },
-      });
+      if (layer.layer === 7 && i % 3 === 1) {
+        layer.status = 'Passed';
+        layer.sub_results[2].status = 'Passed';
+      }
     }
-
     const security = buildDemoSecurity();
-    emitPreview({ event: 'SecurityCompleted', data: { run_id: runId, findings: security } });
-    const run: DiagnosticRun = {
-      id: runId,
-      started_at: startedAt,
-      ended_at: new Date().toISOString(),
-      duration_ms: 1129,
-      selected_layers: layers,
-      overall_status: results.some((r) => r.status === 'Warning') ? 'Warning' : 'Passed',
-      health_score: 91,
+    const duration = Math.round(1129 * drift);
+    return {
+      id: demoRunId(startedAt),
+      started_at: startedAt.toISOString(),
+      ended_at: new Date(startedAt.getTime() + duration).toISOString(),
+      duration_ms: duration,
+      selected_layers: results.map((r) => r.layer),
+      overall_status: demoOverallStatus(results),
+      health_score: demoHealthScore(results, security),
       results,
       security,
     };
-    emitPreview({ event: 'RunCompleted', data: { run } });
-    return run;
+  });
+}
+
+let demoRuns: DiagnosticRun[] | null = null;
+function demoHistory(): DiagnosticRun[] {
+  return (demoRuns ??= buildDemoHistory());
+}
+
+async function runPreview(selectedLayers: number[]): Promise<DiagnosticRun> {
+  previewCancelRequested = false;
+  const startedAt = new Date();
+  const runId = demoRunId(startedAt);
+  const results = buildDemoResults([...selectedLayers].sort((a, b) => a - b));
+  const layers = results.map((r) => r.layer);
+  emitPreview({ event: 'RunStarted', data: { run_id: runId, layers, total_layers: layers.length } });
+
+  // Two layers overlap at any moment, like a concurrent run in the desktop app.
+  const lane = async (own: TestResult[], delay: number, done: { count: number }) => {
+    await new Promise((r) => setTimeout(r, delay));
+    for (const result of own) {
+      if (previewCancelRequested) return;
+      emitPreview({ event: 'LayerStarted', data: { run_id: runId, layer: result.layer, name: result.name, attempt: 1 } });
+      await new Promise((r) => setTimeout(r, 480));
+      if (previewCancelRequested) return;
+      done.count += 1;
+      emitPreview({
+        event: 'LayerCompleted',
+        data: { run_id: runId, layer: result.layer, completed_count: done.count, total_layers: layers.length, result },
+      });
+      emitPreview({
+        event: 'Log',
+        data: { level: result.status === 'Failed' ? 'warn' : 'info', layer: result.layer, message: result.message, timestamp: new Date().toISOString() },
+      });
+    }
+  };
+  const done = { count: 0 };
+  await Promise.all([
+    lane(results.filter((_, i) => i % 2 === 0), 0, done),
+    lane(results.filter((_, i) => i % 2 === 1), 240, done),
+  ]);
+  if (previewCancelRequested) {
+    emitPreview({ event: 'RunCancelled', data: { run_id: runId } });
+    throw new Error('Diagnostic run cancelled');
   }
+
+  const security = buildDemoSecurity();
+  emitPreview({ event: 'SecurityCompleted', data: { run_id: runId, findings: security } });
+  const run: DiagnosticRun = {
+    id: runId,
+    started_at: startedAt.toISOString(),
+    ended_at: new Date().toISOString(),
+    duration_ms: Date.now() - startedAt.getTime(),
+    selected_layers: layers,
+    overall_status: demoOverallStatus(results),
+    health_score: demoHealthScore(results, security),
+    results,
+    security,
+  };
+  demoRuns = [run, ...demoHistory()];
+  emitPreview({ event: 'RunCompleted', data: { run } });
+  return run;
+}
+
+export async function startDiagnosticRun(selectedLayers: number[]): Promise<DiagnosticRun> {
+  if (!isTauriEnv()) return runPreview(selectedLayers);
   return invoke<DiagnosticRun>('start_diagnostic_run', { selectedLayers });
 }
 
@@ -425,19 +503,67 @@ export async function fetchLiveSnapshot(): Promise<LiveSnapshot | null> {
 }
 
 export async function fetchHistory(limit = 30): Promise<HistorySummary[]> {
-  if (!isTauriEnv()) return [];
+  if (!isTauriEnv()) {
+    return demoHistory()
+      .slice(0, limit)
+      .map((run) => ({
+        id: run.id,
+        started_at: run.started_at,
+        duration_ms: run.duration_ms,
+        overall_status: run.overall_status,
+        health_score: run.health_score,
+        selected_layers: run.selected_layers,
+        passed_count: run.results.filter((r) => r.status === 'Passed').length,
+        warning_count: run.results.filter((r) => r.status === 'Warning').length,
+        failed_count: run.results.filter((r) => r.status === 'Failed' || r.status === 'Mixed').length,
+        risk_score: run.security?.risk_score ?? 0,
+      }));
+  }
   return invoke<HistorySummary[]>('get_history', { limit });
 }
 
+function findDemoRun(id: string): DiagnosticRun {
+  const run = demoHistory().find((r) => r.id === id);
+  if (!run) throw new Error(`Run '${id}' not found in history`);
+  return run;
+}
+
 export async function fetchHistoryRun(id: string): Promise<DiagnosticRun> {
+  if (!isTauriEnv()) return findDemoRun(id);
   return invoke<DiagnosticRun>('get_history_run', { id });
 }
 
 export async function compareHistoryRuns(baseId: string, compareId: string): Promise<HistoryDiff> {
+  if (!isTauriEnv()) {
+    const base = findDemoRun(baseId);
+    const compare = findDemoRun(compareId);
+    return {
+      base_id: baseId,
+      compare_id: compareId,
+      health_score_delta: compare.health_score - base.health_score,
+      duration_delta_ms: compare.duration_ms - base.duration_ms,
+      items: base.results.flatMap((b) => {
+        const c = compare.results.find((r) => r.layer === b.layer);
+        if (!c) return [];
+        return {
+          layer: b.layer,
+          name: b.name,
+          base_status: b.status,
+          compare_status: c.status,
+          status_changed: b.status !== c.status,
+          base_latency_ms: b.metrics.latency_ms,
+          compare_latency_ms: c.metrics.latency_ms,
+          latency_delta_ms: Math.round((c.metrics.latency_ms - b.metrics.latency_ms) * 100) / 100,
+          packet_loss_delta_pct: c.metrics.packet_loss_pct - b.metrics.packet_loss_pct,
+        };
+      }),
+    };
+  }
   return invoke<HistoryDiff>('compare_history', { baseId, compareId });
 }
 
 export async function exportReportFile(run: DiagnosticRun, format: string): Promise<string> {
+  if (!isTauriEnv()) throw new Error('Reports can only be saved from the desktop app.');
   return invoke<string>('export_report', { run, format });
 }
 

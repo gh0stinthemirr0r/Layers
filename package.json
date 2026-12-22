@@ -1,7 +1,10 @@
 {
   "name": "layers-osi-studio",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
+  "description": "OSI 7-layer network diagnostics and security checks for Windows",
+  "license": "MIT",
+  "repository": "github:gh0stinthemirr0r/Layers",
   "type": "module",
   "scripts": {
     "dev": "vite",

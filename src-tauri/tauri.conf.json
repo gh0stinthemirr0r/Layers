@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Layers",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "identifier": "com.layers.osi.studio",
   "build": {
     "beforeDevCommand": "pnpm dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://localhost:1424",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"
   },
@@ -13,12 +13,12 @@
     "windows": [
       {
         "label": "main",
-        "title": "LAYERS — OSI Telemetry Studio",
+        "title": "Layers",
         "width": 1440,
         "height": 900,
         "minWidth": 1100,
         "minHeight": 720,
-        "backgroundColor": "#060911",
+        "backgroundColor": "#1a1f21",
         "center": true,
         "resizable": true
       }
@@ -30,6 +30,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Utility",
+    "shortDescription": "OSI 7-layer network diagnostics and security checks",
+    "copyright": "© 2026 Aaron Stovall. MIT License.",
+    "homepage": "https://github.com/gh0stinthemirr0r/Layers",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

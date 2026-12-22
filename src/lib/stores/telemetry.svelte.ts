@@ -1,79 +1,64 @@
 import type {
   AppConfig,
   DiagnosticRun,
-  DrawerTab,
   HistoryDiff,
   HistorySummary,
-  HoveredEntity,
   LayerMeta,
   LogEntry,
+  Notice,
+  Page,
+  ReportFormat,
   SecurityFindings,
   TelemetryEvent,
   TestResult,
-  ViewMode,
 } from '../types';
 import * as api from '../api/bridge';
 
-export class TelemetryStore {
-  layers = $state<LayerMeta[]>([]);
-  selectedLayerIds = $state<number[]>([1, 2, 3, 4, 5, 6, 7]);
-  focusedLayerId = $state<number | null>(null);
-  hoveredLayerFromUI = $state<number | null>(null);
-  hoveredEntity = $state<HoveredEntity | null>(null);
+const ALL_LAYERS = [1, 2, 3, 4, 5, 6, 7];
+const HISTORY_LIMIT = 100;
 
+/** Tauri rejects with plain strings, the browser preview with Error objects. */
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export class TelemetryStore {
+  page = $state<Page>('diagnostics');
+  logOpen = $state(false);
+  notice = $state<Notice | null>(null);
+
+  layers = $state<LayerMeta[]>([]);
+  selectedLayerIds = $state<number[]>([...ALL_LAYERS]);
+  focusedLayerId = $state<number | null>(null);
+  hoveredLayerId = $state<number | null>(null);
+  hoveredCheck = $state<number | null>(null);
+
+  isRunning = $state(false);
+  wasCancelled = $state(false);
   runningLayerIds = $state<number[]>([]);
-  isRunning = $state<boolean>(false);
-  completedCount = $state<number>(0);
-  totalToRun = $state<number>(0);
+  completedCount = $state(0);
+  totalToRun = $state(0);
 
   liveResults = $state<Record<number, TestResult>>({});
   currentRun = $state<DiagnosticRun | null>(null);
+  /** True while a run opened from History is on screen. */
+  viewingSaved = $state(false);
   securitySnapshot = $state<SecurityFindings | null>(null);
-  hostname = $state<string>('LOCAL-HOST');
-  osName = $state<string>('windows');
+  hostname = $state('');
+  osName = $state('');
 
   config = $state<AppConfig | null>(null);
   history = $state<HistorySummary[]>([]);
   historyDiff = $state<HistoryDiff | null>(null);
-
   logs = $state<LogEntry[]>([]);
-  latencySeries = $state<number[]>([]);
-  lastExportPath = $state<string>('');
-  statusBanner = $state<string>('System ready — select layers and launch diagnostics');
-  errorText = $state<string>('');
 
-  viewMode = $state<ViewMode>('stack');
-  bloomEnabled = $state<boolean>(true);
-  autoOrbit = $state<boolean>(true);
-  drawerOpen = $state<boolean>(true);
-  tickerExpanded = $state<boolean>(false);
-  activeTab = $state<DrawerTab>('detail');
-
+  /** The row that gets keyboard focus back when a layer is closed. */
+  returnToLayerId: number | null = null;
   private logSeq = 1;
-  private onPulseCallback: ((layer: number, ok: boolean) => void) | null = null;
-  private onSonarCallback: (() => void) | null = null;
 
-  get progressPct(): number {
-    if (!this.isRunning && this.completedCount === 0) return 0;
-    if (this.totalToRun === 0) return 0;
-    return Math.round((this.completedCount / this.totalToRun) * 100);
-  }
+  readonly isPreview = !api.isTauriEnv();
 
-  get healthScore(): number {
-    if (this.currentRun) return this.currentRun.health_score;
-    const vals = Object.values(this.liveResults);
-    if (vals.length === 0) return this.securitySnapshot ? Math.max(0, 100 - this.securitySnapshot.risk_score) : 0;
-    const sum = vals.reduce((acc, r) => {
-      if (r.status === 'Passed') return acc + 100;
-      if (r.status === 'Warning') return acc + 78;
-      if (r.status === 'Mixed') return acc + 55;
-      if (r.status === 'Skipped') return acc + 80;
-      return acc + 15;
-    }, 0);
-    return Math.round(sum / vals.length);
-  }
-
-  get allResultsList(): TestResult[] {
+  get results(): TestResult[] {
     return Object.values(this.liveResults).sort((a, b) => a.layer - b.layer);
   }
 
@@ -81,91 +66,93 @@ export class TelemetryStore {
     return this.currentRun?.security ?? this.securitySnapshot;
   }
 
-  setSceneHooks(onPulse: (layer: number, ok: boolean) => void, onSonar: () => void) {
-    this.onPulseCallback = onPulse;
-    this.onSonarCallback = onSonar;
+  get focusedLayer(): LayerMeta | null {
+    return this.layers.find((l) => l.id === this.focusedLayerId) ?? null;
   }
 
   async init(): Promise<() => void> {
-    this.layers = await api.fetchLayerCatalog();
     const unlisten = await api.subscribeTelemetry((evt) => this.handleTelemetry(evt));
-
-    // Load config, history, and live network snapshot concurrently
-    const [cfg, hist, snap] = await Promise.all([
-      api.fetchConfig().catch(() => null),
-      api.fetchHistory(30).catch(() => []),
-      api.fetchLiveSnapshot().catch(() => null),
-    ]);
-
-    if (cfg) this.config = cfg;
-    this.history = hist;
-    if (snap) {
-      this.securitySnapshot = snap.security;
-      this.hostname = snap.hostname;
-      this.osName = snap.os_name;
-      this.pushLog(
-        'info',
-        null,
-        `Discovered ${snap.security.network_details.length} interface(s) & ${snap.security.open_ports.length} open local port(s) on ${snap.hostname}`
-      );
+    try {
+      this.layers = await api.fetchLayerCatalog();
+    } catch (err) {
+      this.fail('Could not load the layer list', err);
     }
+
+    const [config, history] = await Promise.all([
+      api.fetchConfig().catch((err) => (this.fail('Could not load settings', err), null)),
+      api.fetchHistory(HISTORY_LIMIT).catch((err) => (this.fail('Could not load saved runs', err), [])),
+    ]);
+    this.config = config;
+    this.history = history;
+
+    // The snapshot scans adapters and ports, so it can take a few seconds.
+    // Everything else is usable while it runs.
+    void api
+      .fetchLiveSnapshot()
+      .then((snap) => {
+        if (!snap) return;
+        this.securitySnapshot = snap.security;
+        this.hostname = snap.hostname;
+        this.osName = snap.os_name;
+        this.log(
+          'info',
+          null,
+          `Found ${snap.security.network_details.length} network interfaces and ${snap.security.open_ports.length} listening ports on ${snap.hostname}`
+        );
+      })
+      .catch((err) => this.fail('Could not scan this computer', err));
 
     return unlisten;
   }
 
-  toggleLayer(id: number) {
-    if (this.selectedLayerIds.includes(id)) {
-      this.selectedLayerIds = this.selectedLayerIds.filter((x) => x !== id);
-    } else {
-      this.selectedLayerIds = [...this.selectedLayerIds, id].sort((a, b) => a - b);
-    }
+  go(page: Page) {
+    // Choosing Diagnostics again leaves the open layer and shows all of them.
+    if (page === 'diagnostics' && this.page === page) this.focusLayer(null);
+    if (page !== this.page) this.notice = null;
+    this.page = page;
+    this.hoveredLayerId = null;
+    this.hoveredCheck = null;
   }
 
-  selectAll() {
-    this.selectedLayerIds = [1, 2, 3, 4, 5, 6, 7];
-  }
-
-  clearSelection() {
-    this.selectedLayerIds = [];
+  /** Goes back to the table and puts the keyboard on the row that was open. */
+  closeLayer() {
+    this.returnToLayerId = this.focusedLayerId;
+    this.focusLayer(null);
   }
 
   focusLayer(id: number | null) {
     this.focusedLayerId = id;
-    if (id !== null) {
-      this.drawerOpen = true;
-      this.activeTab = 'detail';
-    }
+    this.hoveredCheck = null;
   }
 
-  async runTests(layers?: number[]) {
-    const targetLayers = layers ?? (this.selectedLayerIds.length > 0 ? [...this.selectedLayerIds] : [1, 2, 3, 4, 5, 6, 7]);
-    if (this.isRunning) return;
+  toggleLayer(id: number) {
+    this.selectedLayerIds = this.selectedLayerIds.includes(id)
+      ? this.selectedLayerIds.filter((x) => x !== id)
+      : [...this.selectedLayerIds, id].sort((a, b) => a - b);
+  }
 
-    this.errorText = '';
+  toggleAllLayers() {
+    this.selectedLayerIds = this.selectedLayerIds.length === ALL_LAYERS.length ? [] : [...ALL_LAYERS];
+  }
+
+  async runTests(layers: number[] = this.selectedLayerIds) {
+    if (this.isRunning || layers.length === 0) return;
+
+    this.notice = null;
     this.isRunning = true;
+    this.wasCancelled = false;
+    this.viewingSaved = false;
     this.completedCount = 0;
-    this.totalToRun = targetLayers.length;
+    this.totalToRun = layers.length;
     this.liveResults = {};
     this.currentRun = null;
-    this.latencySeries = [];
-    this.statusBanner = `Probing ${targetLayers.length} OSI layer(s)...`;
-    this.onSonarCallback?.();
 
     try {
-      const run = await api.startDiagnosticRun(targetLayers);
-      this.currentRun = run;
-      const map: Record<number, TestResult> = {};
-      for (const r of run.results) map[r.layer] = r;
-      this.liveResults = map;
-      if (run.security) this.securitySnapshot = run.security;
-      this.history = await api.fetchHistory(30).catch(() => this.history);
+      this.show(await api.startDiagnosticRun([...layers]));
+      this.history = await api.fetchHistory(HISTORY_LIMIT).catch(() => this.history);
     } catch (err) {
-      const msg = String(err);
-      if (!msg.toLowerCase().includes('cancelled')) {
-        this.errorText = msg;
-        this.pushLog('error', null, msg);
-      }
-      this.statusBanner = msg.toLowerCase().includes('cancelled') ? 'Run cancelled' : 'Diagnostic run encountered an error';
+      if (messageOf(err).toLowerCase().includes('cancelled')) this.wasCancelled = true;
+      else this.fail('The run stopped early', err);
     } finally {
       this.isRunning = false;
       this.runningLayerIds = [];
@@ -173,84 +160,79 @@ export class TelemetryStore {
   }
 
   async cancelRun() {
-    await api.cancelDiagnosticRun();
+    await api.cancelDiagnosticRun().catch((err) => this.fail('Could not cancel the run', err));
   }
 
-  async updateConfig(next: AppConfig) {
-    this.errorText = '';
+  async updateConfig(next: AppConfig): Promise<boolean> {
     try {
       this.config = await api.saveConfig(next);
-      this.pushLog('info', null, 'Configuration saved to disk');
+      this.notice = { tone: 'info', title: 'Settings saved' };
+      return true;
     } catch (err) {
-      this.errorText = String(err);
+      this.fail('Settings were not saved', err);
+      return false;
     }
   }
 
-  async resetConfigToDefaults() {
+  async resetConfigToDefaults(): Promise<boolean> {
     try {
       this.config = await api.resetConfig();
-      this.pushLog('info', null, 'Configuration reset to defaults');
+      this.notice = { tone: 'info', title: 'Settings reset to defaults' };
+      return true;
     } catch (err) {
-      this.errorText = String(err);
+      this.fail('Settings were not reset', err);
+      return false;
     }
   }
 
-  async loadHistoryRun(id: string) {
+  async openSavedRun(id: string) {
     try {
-      const run = await api.fetchHistoryRun(id);
-      this.currentRun = run;
-      const map: Record<number, TestResult> = {};
-      for (const r of run.results) map[r.layer] = r;
-      this.liveResults = map;
-      if (run.security) this.securitySnapshot = run.security;
-      this.activeTab = 'detail';
-      this.drawerOpen = true;
-      this.pushLog('info', null, `Loaded historical run ${id}`);
+      this.show(await api.fetchHistoryRun(id));
+      this.viewingSaved = this.history[0]?.id !== id;
+      this.wasCancelled = false;
+      this.focusLayer(null);
+      this.go('diagnostics');
     } catch (err) {
-      this.errorText = String(err);
+      this.fail('Could not open the saved run', err);
     }
   }
 
-  async diffHistory(baseId: string, compareId: string) {
+  async compareRuns(baseId: string, compareId: string) {
     try {
       this.historyDiff = await api.compareHistoryRuns(baseId, compareId);
     } catch (err) {
-      this.errorText = String(err);
+      this.fail('Could not compare the runs', err);
     }
   }
 
-  async exportCurrent(format: string) {
-    if (!this.currentRun) {
-      this.errorText = 'Run diagnostics first before exporting a report.';
-      return;
-    }
-    this.errorText = '';
+  async exportCurrent(format: ReportFormat) {
+    if (!this.currentRun) return;
     try {
-      const path = await api.exportReportFile(this.currentRun, format);
-      this.lastExportPath = path;
-      this.pushLog('info', null, `Exported ${format.toUpperCase()} report → ${path}`);
+      const path = await api.exportReportFile($state.snapshot(this.currentRun) as DiagnosticRun, format);
+      this.notice = { tone: 'info', title: `${format.toUpperCase()} report saved`, path };
+      this.log('info', null, `Saved ${format.toUpperCase()} report to ${path}`);
     } catch (err) {
-      this.errorText = String(err);
+      this.fail('The report was not saved', err);
     }
   }
 
   async revealFile(path: string) {
-    try {
-      await api.openPathInExplorer(path);
-    } catch (err) {
-      this.errorText = String(err);
-    }
+    await api.openPathInExplorer(path).catch((err) => this.fail('Could not open the folder', err));
   }
 
-  private pushLog(level: string, layer: number | null, message: string, timestamp?: string) {
-    const entry: LogEntry = {
-      id: this.logSeq++,
-      level,
-      layer,
-      message,
-      timestamp: timestamp ?? new Date().toISOString(),
-    };
-    this.logs = [entry, ...this.logs].slice(0, 120);
+  private show(run: DiagnosticRun) {
+    this.currentRun = run;
+    this.liveResults = Object.fromEntries(run.results.map((r) => [r.layer, r]));
+  }
+
+  private fail(title: string, err: unknown) {
+    const detail = messageOf(err);
+    this.notice = { tone: 'error', title, detail };
+    this.log('error', null, `${title}: ${detail}`);
+  }
+
+  private log(level: string, layer: number | null, message: string, timestamp = new Date().toISOString()) {
+    this.logs = [{ id: this.logSeq++, level, layer, message, timestamp }, ...this.logs].slice(0, 200);
   }
 
   private handleTelemetry(evt: TelemetryEvent) {
@@ -259,53 +241,25 @@ export class TelemetryStore {
         this.runningLayerIds = [];
         this.totalToRun = evt.data.total_layers;
         this.completedCount = 0;
-        this.onSonarCallback?.();
         break;
       case 'LayerStarted':
         if (!this.runningLayerIds.includes(evt.data.layer)) {
           this.runningLayerIds = [...this.runningLayerIds, evt.data.layer];
         }
-        this.statusBanner = `Scanning Layer ${evt.data.layer}${evt.data.attempt > 1 ? ` (retry ${evt.data.attempt})` : ''}...`;
-        break;
-      case 'ProbePulse':
-        this.onPulseCallback?.(evt.data.layer, evt.data.ok);
-        if (evt.data.latency_ms > 0) {
-          this.latencySeries = [...this.latencySeries.slice(-47), evt.data.latency_ms];
-        }
         break;
       case 'LayerCompleted':
         this.runningLayerIds = this.runningLayerIds.filter((id) => id !== evt.data.layer);
         this.completedCount = evt.data.completed_count;
-        this.liveResults = {
-          ...this.liveResults,
-          [evt.data.layer]: evt.data.result,
-        };
-        if (evt.data.result.metrics.latency_ms > 0) {
-          this.latencySeries = [...this.latencySeries.slice(-47), evt.data.result.metrics.latency_ms];
-        }
-        this.onPulseCallback?.(
-          evt.data.layer,
-          evt.data.result.status !== 'Failed'
-        );
+        this.liveResults = { ...this.liveResults, [evt.data.layer]: evt.data.result };
         break;
       case 'SecurityCompleted':
         this.securitySnapshot = evt.data.findings;
         break;
-      case 'RunCompleted':
-        this.currentRun = evt.data.run;
-        this.isRunning = false;
-        this.runningLayerIds = [];
-        this.statusBanner = `Complete · Health ${evt.data.run.health_score}/100 · ${Math.round(evt.data.run.duration_ms)}ms`;
-        this.onSonarCallback?.();
-        break;
-      case 'RunCancelled':
-        this.isRunning = false;
-        this.runningLayerIds = [];
-        this.statusBanner = 'Diagnostic run cancelled';
-        break;
       case 'Log':
-        this.pushLog(evt.data.level, evt.data.layer, evt.data.message, evt.data.timestamp);
+        this.log(evt.data.level, evt.data.layer, evt.data.message, evt.data.timestamp);
         break;
+      // ProbePulse only drove the old particle effect. RunCompleted and
+      // RunCancelled are covered by the promise that runTests awaits.
     }
   }
 }

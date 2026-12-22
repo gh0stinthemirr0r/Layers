@@ -2,6 +2,35 @@
 
 All notable changes to **LAYERS** are documented in this file.
 
+## [2.1.0] — 2026-12-22
+
+### Changed
+- **New interface.** The full-screen neon scene, floating panels, and inspector drawer are replaced by five pages (Diagnostics, Network, Security, History, Settings) in light and dark themes.
+- **3D views are now diagrams of the results.** The layer rack lines up with the results table, and the network map shows adapters, ports, and contacted hosts. They redraw only when something changes.
+- Color now means status only: green passed, amber warning, red failed.
+- **New PDF and HTML reports** that match the interface and print cleanly.
+- To compare two saved runs, select them in the History list.
+- The Checks column leaves out skipped checks, so an unplugged adapter no longer lowers the count.
+- The Network page shows the first 10 neighbors, with a button for the rest.
+- New application icon.
+- The development server uses port 1424 instead of 1420.
+
+### Added
+- Theme setting: light, dark, or match system.
+- Health score history chart.
+- Keyboard access to every control, including opening and closing layers.
+
+### Fixed
+- Dashes, accents, and curly quotes in PDF reports no longer turn into question marks or stray characters.
+- PDF reports print every check in full. Long lines wrap instead of being cut off.
+- The History page lists up to 100 runs. It used to stop at 30, although 40 are kept by default.
+- `pnpm dev` works when the project folder's path contains `#`.
+- The documented installer command now works in PowerShell.
+
+### Removed
+- Bloom, particle, and auto-orbit effects.
+- The global timeout field in settings, which had no effect on runs.
+
 ## [2.0.0] — 2026-12-21
 
 Complete architectural rewrite from Go/Wails v1 into **Rust + Tauri 2.0 + Svelte 5 + TypeScript + Three.js**.
